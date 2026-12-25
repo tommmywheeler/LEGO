@@ -24,6 +24,16 @@ Every push to `main` deploys the site through GitHub Pages.
 
 The workshop and trees are modelled and lit in Blender (`pip install bpy`) by the scripts in `bake/`; the results are in `shop/`, which must sit beside `index.html`. Because the page fetches those files, run it from a web server (`python3 -m http.server`), not by opening the file. The bake scripts use the paths of the machine they were written on, so change those first.
 
+## Building a rocket
+
+A rocket is a list of slots: nose, pod, chute and extra at the top, then a body, engine, wings, boosters and legs for each stage (up to four). Every slot holds one part and choosing another replaces it. `parse`, `compose` and `fit` in `2phys.js` do this, and `rate` works out the five bars.
+
 ## Tests
 
-`npm i three@0.170.0`, then from `test/`: `node rules.mjs` makes thousands of random edits and checks every rocket stays legal. `node chk.mjs` checks that every part's bricks touch. `node career.mjs` checks that each height mark can be reached with the parts opened before it.
+`npm i three@0.170.0`, then from `test/`:
+
+- `node rules.mjs` makes thousands of random part swaps and checks every rocket stays legal with one part per slot.
+- `node chk.mjs` checks that every part's bricks touch.
+- `node career.mjs` looks for rockets that reach each height mark with the parts opened before it.
+- `node fly.mjs` flies a set of rockets with the full physics.
+- `node corr.mjs` flies random rockets and compares the result with the stability bar.

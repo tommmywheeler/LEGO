@@ -6,7 +6,7 @@ const SNAP = .2, q2 = y => Math.round(y / SNAP) * SNAP;
 /* Side parts can only go where a brick has studs to hold them: on a hull wall, one of four faces, on the plate grid. */
 const slotY = (d, y) => { const [lo, hi] = d.hull, a = lo + .3, b = hi - .3; return a + Math.round(clamp(((y || 0) + 1) / 2, 0, 1) * (b - a) / SNAP) * SNAP; };
 const slotToY = (d, s) => { const [lo, hi] = d.hull, a = lo + .3, b = hi - .3; return b - a < .01 ? 0 : (s - a) / (b - a) * 2 - 1; };
-const facesOf = r => { const a = Math.round((r.az || 0) / (Math.PI / 2)); return Array.from({ length: r.n }, (_, i) => (a + i * 4 / r.n) % 4); };
+const facesOf = r => { const a = Math.round((r.az || 0) / (Math.PI / 2)); const h = PARTS[r.id]?.boost ? .5 : 0; return Array.from({ length: r.n }, (_, i) => (a + h + i * 4 / r.n) % 4); }; // boosters hang on the diagonals, between the wings
 const radY = (rd, slot) => rd.fin ? slot + .25 + .5 * rd.mu - rd.fin.rt / 2 : rd.boost ? slot + rd.off : slot;
 const rowsOf = (rd, slot) => rd.fin && rd.fin.rt >= 1.5 && !rd.fin.ctl ? [slot, slot + 1] : [slot]; // long wings press on at two rows of studs
 const rootFits = (rd, d, slot) => !rd.fin || slot - .25 + rd.fin.rt <= d.hull[1] + .2; // the whole wing root sits on the body, clear of the engine
@@ -19,7 +19,7 @@ function layout(design) { // turn a design into placed parts; y = 0 is the lowes
     const host = { d, k, y: cy, x: 0, z: 0, az: 0, c: s.c, fuel: d.fuel || 0, lim: s.lim ?? 1, ref: s, sg: s.sg, temp: 0, v: { mt, cap: up?.nz || 0 } }; out.push(host);
     (s.rad || []).forEach((r, ri) => {
       const rd = PARTS[r.id]; if (!d.hull) return; const slot = slotY(d, r.y), fc = facesOf(r); for (const y0 of rowsOf(rd, slot)) if (y0 <= d.hull[1] - .29) mt.push({ y: y0, t: rd.boost ? 'boost' : rd.leg ? 'leg' : 'stud', f: fc });
-      fc.forEach((f, i) => { const az = f * Math.PI / 2, rr = d.r + (rd.boost ? rd.br : rd.fin ? rd.fin.sp * .45 : .3); out.push({ d: rd, k, rad: 1, ri, i, y: cy + radY(rd, slot), x: Math.cos(az) * rr, z: Math.sin(az) * rr, az, hr: d.r, c: r.c, fuel: rd.fuel || 0, lim: r.lim ?? 1, ref: r, sg: r.sg, temp: 0, v: rd.boost && f % 2 ? { mt: [{ y: 0, t: '', f: [], odd: 1 }] } : undefined }); });
+      fc.forEach((f, i) => { const az = f * Math.PI / 2, hr = rd.boost ? d.r * 1.44 : d.r, rr = hr + (rd.boost ? rd.br : rd.fin ? rd.fin.sp * .45 : .3); out.push({ d: rd, k, rad: 1, ri, i, y: cy + radY(rd, slot), x: Math.cos(az) * rr, z: Math.sin(az) * rr, az, hr, c: r.c, fuel: rd.fuel || 0, lim: r.lim ?? 1, ref: r, sg: r.sg, temp: 0, v: rd.boost && (f | 0) % 2 ? { mt: [{ y: 0, t: '', f: [], odd: 1 }] } : undefined }); });
     });
   });
   let low = 0; for (const p of out) if (p.rad) low = Math.min(low, span(p.d, p.y)[0]); if (low < 0) for (const p of out) p.y -= low; // stand on the wing tips if they reach lowest
@@ -77,16 +77,50 @@ function mend(stack, has, build) {
     if (ins && has(ins)) { stack.splice(at, 0, { id: ins }); added.push(ins); } else gone.push(...stack.splice(e.c === 'pair' ? e.i - 1 : e.i, e.c === 'pair' ? 2 : 1));
   } return { added, gone };
 }
-/* Every legal place for a part. Each answer carries the finished stack, connectors included. */
-function spots(stack, id, has = () => true, item) {
-  const d = PARTS[id], out = []; let why = ''; const ok = x => /^adapt/.test(x) || (/^dec/.test(x) && (d.T || d.shield || d.sat)) || (/^t(ank|ube)/.test(x) && d.T);
-  const go = (i, rep) => { const t = [...stack], n = { ...(item || {}), id, _n: 1 }; if (rep) { n.rad = t[i].rad || []; t[i] = n; } else t.splice(i, 0, n); const first = rules(t); const { added, gone } = mend(t, has, true), me = t.find(s => s._n); if (rules(t).length || gone.length || !me || added.length > 5 || !added.every(ok)) { why ||= (first.find(q => q.m.startsWith(d.n)) || first[0])?.m || ''; return; } out.push({ i, rep, me, stack: t, added }); };
-  for (let i = 0; i <= stack.length; i++) { const up = stack[i - 1] && PARTS[stack[i - 1].id], dn = stack[i] && PARTS[stack[i].id]; if (d.T && !(i === stack.length || (dn?.dec && !up?.T))) continue; go(i, 0); }
-  const kin = (o) => o.cat === d.cat && !!o.pod === !!d.pod && !!o.T === !!d.T && !joins(o) && !joins(d); if (d.T || d.pod || d.pack || d.cat === 'Noses' || isBody(d)) stack.forEach((s, i) => { if (kin(PARTS[s.id])) go(i, 1); });
-  return { out, why };
+/* ---------- the rocket as the builder sees it: one part in every slot ---------- */
+const TOP = ['nose', 'pod', 'chute', 'extra'], LOW = ['body', 'engine', 'wings', 'boost', 'legs'], FREE = ['chute', 'extra', 'wings', 'boost', 'legs'], MAXST = 4, WIDER = { ring_s: 'ring_m', shield_s: 'shield_m' };
+const slotOf = d => d.cat === 'Noses' ? 'nose' : d.pod ? 'pod' : d.chute ? 'chute' : /^(ring|shield)/.test(d.id) ? 'extra' : isBody(d) ? 'body' : d.boost ? 'boost' : d.T ? 'engine' : d.fin ? 'wings' : d.leg ? 'legs' : null;
+const bodySize = d => (d.s > 1 ? 10 : 0) + d.h;
+function parse(design) { // any stack, however it was built, read back into slots
+  const b = { stages: [] }; let cur = { h: 0 }; const pick = s => s && { id: s.id, ...(s.c ? { c: s.c } : {}) }, close = () => { if (cur.body && cur.engine) { const { h, ...o } = cur; if (o.body && h > PARTS[o.body.id].h + .1) { const big = ['tank_s3', 'tank_m2', 'tank_m3'].find(k => PARTS[k] && PARTS[k].s === PARTS[o.body.id].s && !PARTS[o.engine.id].solid && PARTS[k].h > PARTS[o.body.id].h && PARTS[k].h <= h + .1); if (big) o.body = { ...o.body, id: big }; } b.stages.push(o); } cur = { h: 0 }; };
+  for (const s of design.stack) { const d = PARTS[s.id]; if (!d) continue; if (d.dec) { close(); continue; } const k = slotOf(d); if (k === 'body') { if (!cur.body || bodySize(d) > bodySize(PARTS[cur.body.id])) cur.body = pick(s); cur.h += d.h; } else if (k === 'engine') cur.engine = pick(s); else if (k && !b[k]) b[k] = pick(s); for (const r of s.rad || []) { const q = slotOf(PARTS[r.id]); if (q === 'chute') b.chute ||= pick(r); else if (q) cur[q] ||= pick(r); } }
+  close(); b.nose ||= { id: 'nose_c' }; b.pod ||= { id: 'pod_s' }; if (!b.stages.length) b.stages.push({ body: { id: 'tube_s' }, engine: { id: 'motor_s' }, wings: { id: 'fin_m' } }); while (b.stages.length > MAXST) b.stages.splice(1, 1); return b;
 }
-/* any rocket from an older save or page becomes a legal one */
-function legal(design) { let st = design.stack.filter(s => PARTS[s.id]); if (!st.some(s => PARTS[s.id].pod)) st.splice(st[0] && PARTS[st[0].id].cat === 'Noses' ? 1 : 0, 0, { id: 'pod_s' }); mend(st, () => true, true); for (const s of st) delete s._n; design.stack = st; return tidy(design); }
+function compose(b, has = () => true) { // slots back into a finished rocket, or the reason it cannot be one
+  const it = o => ({ ...o }), st = [it(b.nose)], wide = PARTS[b.pod.id].rb > .6; if (b.chute && PARTS[b.chute.id].pack) st.push(it(b.chute)); st.push(it(b.pod)); let sh = false;
+  if (b.extra) { let id = b.extra.id; for (const k in WIDER) if (id === k || id === WIDER[k]) id = wide ? WIDER[k] : k; st.push({ ...b.extra, id }); sh = !!PARTS[id].shield; }
+  b.stages.forEach((q, i) => { if (i || sh) st.push({ id: 'dec_s' }); st.push({ ...q.body, _s: i }, { ...q.engine }); if (PARTS[q.engine.id].solid && PARTS[q.body.id].s > 1) st.bad = 'Wide bodies only take liquid engines'; if (PARTS[q.engine.id].solid && q.body.id === 'tank_s3') st.bad = 'Extra long bodies only take liquid engines'; });
+  if (st.bad) return { err: st.bad }; const { added, gone } = mend(st, has, true); if (gone.length || rules(st).length || !added.every(a => /^adapt/.test(a))) return { err: 'Needs the shoulder part to join two widths' };
+  const D = { stack: st }, at = i => st.findIndex(s => s._s === i), put = (k, r, min) => { const c = settle(D, k, r); if (!c || c.n < min) return false; (st[k].rad ||= []).push(c); return true; };
+  for (let i = 0; i < b.stages.length; i++) { const k = at(i), { wings: W, boost: B, legs: L } = b.stages[i]; st[k].rad = [];
+    if (W && !put(k, { ...W, n: 4, az: 0, y: -1 }, 4)) return { err: `${PARTS[W.id].n} need a longer body` };
+    if (B && !put(k, { ...B, n: 2, az: 0, y: .3 }, 2)) return { err: `${PARTS[B.id].n}s need a longer body` };
+    if (L && !put(k, { ...L, n: 4, y: -1 }, 4) && !put(k, { ...L, n: 2, az: Math.PI / 2, y: -1 }, 2)) return { err: 'No room for legs beside those wings' }; }
+  if (b.chute && !PARTS[b.chute.id].pack && !put(at(0), { ...b.chute, n: 2, y: 1 }, 2)) return { err: 'No room for side chutes' };
+  for (const s of st) { delete s._s; delete s._n; } return { D };
+}
+/* Put one part in one slot. Whatever was there is replaced; anything that no longer fits gives way. */
+function fit(design, slot, i, id, has = () => true, c) {
+  const b = parse(design), t = TOP.includes(slot) ? b : b.stages[i]; if (!t) return { err: 'No such stage' }; const old = t[slot]; if (id) t[slot] = { id, ...(c || old?.c ? { c: c || old.c } : {}) }; else delete t[slot]; const note = []; const own = l => l.filter(has);
+  if (slot === 'engine' || slot === 'body') { const E = PARTS[t.engine.id], B = PARTS[t.body.id]; if (E.solid && (B.s > 1 || B.id === 'tank_s3')) { if (slot === 'engine') t.body = { ...t.body, id: 'tube_l' }; else { const e = own(B.s > 1 ? ['eng_m1', 'eng_s2', 'eng_s1'] : ['eng_s2', 'eng_s1'])[0]; if (!e) return { err: 'Needs a liquid engine' }; t.engine = { ...t.engine, id: e }; } note.push(slot === 'engine' ? 'body' : 'engine'); } else if (slot === 'engine' && E.s > 1 && B.s < 2 && has('tank_m1')) { t.body = { ...t.body, id: 'tank_m1' }; note.push('body'); } else if (slot === 'body' && B.s > 1 && E.s < 2 && has('eng_m1')) { t.engine = { ...t.engine, id: 'eng_m1' }; note.push('engine'); } else if (slot === 'body' && B.s < 2 && E.s > 1) { const e = own(['eng_s2', 'eng_s1', 'motor_m'])[0]; if (e) { t.engine = { ...t.engine, id: e }; note.push('engine'); } } }
+  let r = compose(b, has); if (r.D) return { ...r, note }; const q = TOP.includes(slot) ? b.stages[0] : t;
+  if (slot !== 'wings' && q.wings) { const w0 = q.wings; for (const f of own(['fin_m', 'fin_w', 'fin_s'])) { if (f === w0.id) continue; q.wings = { ...w0, id: f }; const x = compose(b, has); if (x.D) return { ...x, note: [...note, 'wings'] }; } q.wings = w0; }
+  for (const k of ['legs', 'boost']) if (k !== slot && q[k]) { delete q[k]; const x = compose(b, has); if (x.D) return { ...x, note: [...note, k] }; } return r;
+}
+function tidyUp(design) { const x = parse(design); let r = compose(x); if (!r.D) { for (const s of x.stages) { delete s.legs; delete s.boost; if (s.wings) s.wings.id = 'fin_s'; } r = compose(x); } return r.D || { stack: [{ id: 'nose_c' }, { id: 'pod_s' }, { id: 'tube_s', rad: [{ id: 'fin_m', n: 4, y: -1 }] }, { id: 'motor_s' }] }; }
+function moreStages(design, has = () => true) { // a new first stage under the rocket
+  const b = parse(design); if (b.stages.length >= MAXST) return { err: `${MAXST} stages is the most` }; const low = b.stages.at(-1), wide = PARTS[low.engine.id].rb > .6 || PARTS[low.body.id].s > 1; let best = null;
+  for (const e of (wide ? ['eng_m9', 'eng_m1'] : ['eng_m1', 'eng_s2', 'eng_s1', 'motor_m', 'motor_l', 'motor_s']).filter(has)) for (const y of (PARTS[e].solid ? ['tube_s'] : PARTS[e].s > 1 ? ['tank_m1'] : ['tank_s2', 'tank_s1']).filter(has)) for (const w of ['fin_l', 'fin_m', 'fin_s'].filter(has)) { const t = clone0(b); t.stages.push({ body: { id: y, ...(low.body.c ? { c: low.body.c } : {}) }, engine: { id: e, ...(low.engine.c ? { c: low.engine.c } : {}) }, wings: { id: w, ...(low.wings?.c ? { c: low.wings.c } : {}) } }); const r = compose(t, has); if (!r.D) continue; const a = analyse(r.D), f = a.info.find(i => i.eng), score = Math.min(f.twr, 1.6) * 10 + Math.min(f.cal, .8) * 4; if (!best || score > best.score) best = { D: r.D, score }; break; }
+  return best || { err: 'Nothing here can lift this rocket' };
+}
+const clone0 = o => JSON.parse(JSON.stringify(o));
+/* Five marks out of ten. All of them come from the same numbers the flight uses. */
+function rate(design) {
+  const a = analyse(design), en = a.info.filter(i => i.eng), f = en[0], tw = f?.twr || 0; let cal = 9, gone = 0; for (const i of en) { if (gone < 900) cal = Math.min(cal, gone && i.sas && i.gim ? Math.max(i.cal, .1) : i.cal + (i.sas ? .15 : 0)); gone += i.dv; } // only stages that burn in thick air need to be steady in it
+  const v = a.v; let cd = 0, area = 0, extra = 0; for (const p of v.parts) { cd += p.d.fin ? p.d.fin.S * .028 : p.cdUp * (1 + .45 * (p.d.wv ?? 1)) + p.skin; if (p.d.boost) extra += Math.PI * p.d.br ** 2; else if (!p.rad) area = Math.max(area, Math.PI * p.d.r ** 2); }
+  area += extra; const S = x => clamp(Math.round(x), 0, 10), k = { thrust: S(tw < 1 ? 0 : 1 + (tw - 1) * 4), fuel: S(Math.sqrt(a.dv / 2600) * 10), stab: S(4 + cal * 6.5), aero: S(10 - (cd / area - .55) * 6), light: S(10 - 3 * Math.log10(a.mass / 160)) };
+  return { k, a, tw, cal, cda: cd / area };
+}
 const isEngine = p => p.d.T > 0;
 /* Stages: numbered from 0 (first press). Automatic unless a part carries its own sg. */
 function autoStages(design) {
@@ -176,9 +210,9 @@ class Vessel {
 
 /* Centre of pressure for small wobbles, the way model rocketeers do it (Barrowman) */
 function centreOfPressure(v) {
-  let s = 0, m = 0;
-  for (const p of v.parts) { let cn = p.cn || 0; if (p.d.fin) cn = p.d.fin.S * p.d.fin.cla * .5; s += cn; m += cn * p.y; }
-  return s > 0 ? m / s : v.com.y;
+  let worst = -1e9; for (const ax of [0, 1]) { // side to side and front to back; the weaker direction counts
+    let s = 0, m = 0; for (const p of v.parts) { let cn = p.cn || 0; if (p.d.fin) cn = p.d.fin.S * p.d.fin.cla * (ax ? Math.cos(p.az) ** 2 : Math.sin(p.az) ** 2); s += cn; m += cn * p.y; } worst = Math.max(worst, s > 0 ? m / s : v.com.y); }
+  return worst;
 }
 function machDrag(M) { return M < .8 ? 1 : M < 1.05 ? 1 + (M - .8) / .25 * .9 : 1 + .9 * Math.exp(-(M - 1.05) * .9); }
 
@@ -456,7 +490,7 @@ function analyse(design) {
     for (const a of st) if (a.act === 'split' || a.act === 'drop') sim.fire(v, [a]);
     const eng = []; for (const a of st) if (a.act === 'fire') for (const p of v.parts) if (p.ref === a.ref) p.on = true;
     for (const p of v.parts) if (p.on && v.fuelFor(p) > 0) eng.push(p);
-    v.massProps(true); const r = { dv: 0, twr: 0, t: 0, m: v.m, eng: eng.length, cal: (v.com.y - centreOfPressure(v)) / wid, sas: v.sas }; out.push(r);
+    v.massProps(true); const r = { dv: 0, twr: 0, t: 0, m: v.m, eng: eng.length, cal: (v.com.y - centreOfPressure(v)) / wid, sas: v.sas, gim: v.parts.some(p => p.on && p.d.gim) }; out.push(r);
     if (!st.some(a => a.act === 'fire') && !eng.length) continue;
     const later = stages.slice(stages.indexOf(st) + 1).flat().some(a => a.act === 'drop');
     const solidsOnly = later; let guard = 0;
