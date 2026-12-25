@@ -155,59 +155,23 @@ const PARTS = {
   leg_s: { n: 'Landing legs', cat: 'Landing', rad: 1, leg: { l: 1.5, o: 1.0 }, m: 18, tol: 14, hot: 1000, brk: 60000, d: 'Fold out with G. Soak up a harder bump than bare bricks.' },
   leg_m: { n: 'Big landing legs', cat: 'Landing', rad: 1, leg: { l: 2.6, o: 1.73 }, m: 70, tol: 14, hot: 1000, brk: 260000, d: 'For heavy landers.' },
   chute_r: { n: 'Side chute', cat: 'Landing', rad: 1, chute: 75, m: 32, tol: 9, hot: 900, brk: 90000, d: 'A strap-on parachute. Use two or more, evenly spaced.' },
-  brace: { n: 'Cross brace', cat: 'Extras', rad: 1, brace: 1, m: 8, tol: 9, hot: 900, brk: 60000, d: 'A long plate pressed across the seams. Makes the joints above and below this part far stronger.' },
-  jar: { n: 'Science jar', cat: 'Extras', rad: 1, jar: 1, m: 14, tol: 9, hot: 1000, brk: 30000, d: 'Collects a sample in every new place. Each one is worth studs.' }
+  brace: { n: 'Cross brace', cat: 'Extras', rad: 1, brace: 1, m: 8, tol: 9, hot: 900, brk: 60000, d: 'A long plate pressed across the seams. makes the joints above and below this part far stronger.' }
 };
 for (const k in PARTS) { const p = PARTS[k]; p.id = k; if (p.s) { p.r = p.s * .5; p.rt = (p.st || p.s) * .5; p.rb = (p.sb || p.s) * .5; } if (p.fin) { const f = p.fin; p.h = f.rt; f.S = f.sp * (f.rt + f.tp) / 2; f.AR = 2 * f.sp * f.sp / f.S; f.cla = 1.8 * 2 * Math.PI * f.AR / (2 + Math.sqrt(4 + f.AR * f.AR)); } if (p.rad && !p.h) p.h = p.leg ? p.leg.l * .7 : .6; }
 const CATS = ['Pilot', 'Noses', 'Chute', 'Body', 'Engines', 'Couplers', 'Wings', 'Boosters', 'Landing', 'Extras'];
 
-/* workshop upgrades, bought with studs */
-const UPGRADES = [
-  { k: 'thrust', n: 'Hotter burn', d: 'More push from every engine', per: 5, cost: [60, 140, 300, 600] },
-  { k: 'isp', n: 'Cleaner fuel', d: 'More speed from every kilo of fuel', per: 4, cost: [80, 180, 380, 750] },
-  { k: 'clutch', n: 'Tighter clutch', d: 'Studs grip harder, so joints take more bending', per: 25, cost: [40, 100, 220, 450] },
-  { k: 'dry', n: 'Thinner walls', d: 'Lighter empty bricks', per: 4, cost: [70, 160, 340, 700] },
-  { k: 'drag', n: 'Polished bricks', d: 'Less air drag', per: 6, cost: [50, 120, 260, 520] },
-  { k: 'tol', n: 'Rubber corners', d: 'Survive harder landings', per: 12, cost: [40, 100, 220, 450] }];
 const mods = { thrust: 1, isp: 1, clutch: 1, dry: 1, drag: 1, tol: 1 };
-function applyUpgrades(up) { for (const u of UPGRADES) { const l = up[u.k] || 0; mods[u.k] = u.k === 'dry' || u.k === 'drag' ? 1 - l * u.per / 100 : 1 + l * u.per / 100; } }
-
-/* career: each milestone is checked against the flight record */
-const SPACE = 14000;
+/* The career is a ladder of heights. Passing a mark opens new parts. */
+const SPACE = 14000, km = 1000;
+const mark = (alt, d, u) => ({ k: 'm' + alt, n: alt < km ? `${alt} m` : `${(alt / km).toLocaleString('en-GB')} km`, d, alt, u, t: f => f.maxAlt >= alt });
 const GOALS = [
-  { k: 'lift', ch: 0, n: 'Leave the ground', d: 'Fly higher than 50 metres.', t: f => f.maxAlt > 50, u: ['motor_m'], s: 20, alt: 50 },
-  { k: 'soft', ch: 0, n: 'Bring Pip home', d: 'Fly above 50 metres and land with the pod in one piece.', t: f => f.landed && f.maxAlt > 50 && f.lb === HOME, u: ['nose_o', 'brace'], s: 30, tip: 'Fit a parachute pack and open it when you start to fall.' },
-  { k: 'trees', ch: 0, n: 'Over the hills', d: 'Reach 500 metres.', t: f => f.maxAlt > 500, u: ['boost_s', 'chute_r'], s: 40, alt: 500, tip: 'Less weight and a smoother nose both help.' },
-  { k: 'stage', ch: 1, n: 'Two in one', d: 'Light two stages in one flight and pass 1,800 metres.', t: f => f.maxAlt > 1800 && f.lit >= 2, u: ['eng_s1'], s: 60, alt: 1800, tip: 'Press Add a stage. Each stage flies better with its own wings.' },
-  { k: 'cloud', ch: 1, n: 'Above the clouds', d: 'Reach 3.5 kilometres.', t: f => f.maxAlt > 3500, u: ['pod_g', 'fin_l'], s: 70, alt: 3500 },
-  { k: 'liquid', ch: 1, n: 'Light the Candle', d: 'Fly a liquid engine past 1,500 metres.', t: f => f.maxAlt > 1500 && f.liquid, u: ['ring_s', 'fin_c'], s: 80, alt: 1500 },
-  { k: 'mach', ch: 2, n: 'Faster than sound', d: 'Pass 343 metres a second.', t: f => f.maxSpeed > 343, u: ['eng_s2', 'nose_k'], s: 90 },
-  { k: 'range', ch: 2, n: 'Down the coast', d: 'Land safely more than 4 km from the pad.', t: f => f.landed && f.lb === HOME && f.dist > 4000, u: ['tank_s3', 'eng_sv'], s: 100, tip: 'Use a gyro. Lean over early and let the arc carry you.' },
-  { k: 'space', ch: 2, n: 'Touch space', d: 'Reach 14 kilometres, where the air runs out.', t: f => f.maxAlt > SPACE, u: ['shield_s', 'chute_m', 'nose_p'], s: 150, alt: SPACE },
-  { k: 'return', ch: 3, n: 'There and back', d: 'Reach space and land the pod safely.', t: f => f.landed && f.lb === HOME && f.maxAlt > SPACE, u: ['adapt', 'adapt_r', 'tank_m1', 'eng_m1', 'dec_m'], s: 180, tip: 'Heat plate right under the pod, chute on top. Wait until you are slow before opening it.' },
-  { k: 'orbit', ch: 3, n: 'Round and round', d: 'Reach orbit: lowest point above 14 km.', t: f => f.orbit, u: ['pod_m', 'shield_m', 'sat', 'ring_m', 'tank_m2'], s: 300, tip: 'Lean east from about 500 m. Coast to the top of the arc in space, then burn sideways until the low point rises.' },
-  { k: 'deorbit', ch: 3, n: 'Home from orbit', d: 'Orbit, then land the pod safely.', t: f => f.landed && f.lb === HOME && f.orbit, u: ['boost_l', 'fin_x', 'eng_mv'], s: 300 },
-  { k: 'sat', ch: 4, n: 'Something that beeps', d: 'Leave a Satellite in orbit.', t: f => f.satOrbit, u: ['eng_m9', 'leg_m'], s: 350 },
-  { k: 'soi', ch: 4, n: 'Hello, Pebble', d: 'Fly into the moon’s gravity.', t: f => f.moonSoi, u: [], paint: ['silver'], s: 500, tip: 'From orbit, open the map and use Plan a burn, then Aim for Pebble.' },
-  { k: 'moon', ch: 5, n: 'Studs on the moon', d: 'Land on Pebble in one piece.', t: f => f.landed && f.lb === MOON, u: [], paint: ['gold'], s: 900 },
-  { k: 'hero', ch: 5, n: 'The long way home', d: 'Land on Pebble, then bring Pip back home.', t: f => f.landed && f.lb === HOME && f.moonLand, u: [], paint: ['glow'], s: 2000 }];
-const BONUS = [ // optional, any order
-  { k: 'b_up', n: 'Still standing', d: 'Land upright after flying above 100 m.', s: 50, t: f => f.landed && f.maxAlt > 100 && f.upright },
-  { k: 'b_near', n: 'Bullseye', d: 'Fly above 200 m and land within 40 m of the pad.', s: 50, t: f => f.landed && f.lb === HOME && f.maxAlt > 200 && f.dist < 40 },
-  { k: 'b_all', n: 'Nothing lost', d: 'Pass 400 m and bring every single part home.', s: 60, t: f => f.landed && f.lb === HOME && f.maxAlt > 400 && f.whole },
-  { k: 'b_light', n: 'Pocket rocket', d: 'Pass 400 m with 30 bricks or fewer.', s: 50, t: f => f.maxAlt > 400 && f.bricks <= 30 },
-  { k: 'b_three', n: 'Triple decker', d: 'Light three stages in one flight.', s: 80, t: f => f.lit >= 3 },
-  { k: 'b_far', n: 'Over the fence', d: 'Land safely more than 1 km away.', s: 60, t: f => f.landed && f.lb === HOME && f.dist > 1000 },
-  { k: 'b_fast', n: 'Low and loud', d: 'Hit 200 m/s below 1 km.', s: 70, t: f => f.lowFast > 200 },
-  { k: 'b_big', n: 'Giant', d: 'Get a rocket with 150 bricks past 1 km.', s: 100, t: f => f.maxAlt > 1000 && f.bricks >= 150 }];
-const CHAPTERS = [
-  { n: 'The bedroom floor', age: 7, x: 'One box of bricks, one robot called Pip, and a plan: go to the moon. The first rocket is six bricks tall.' },
-  { n: 'The back garden', age: 9, x: 'The neighbours have started watching over the fence. Time to learn what happens when a rocket is really two rockets.' },
-  { n: 'The science fair', age: 12, x: 'The notebook is full of arrows and sums. A liquid engine sits on the desk, and steering finally works. Mostly.' },
-  { n: 'The edge of space', age: 16, x: 'Up there the sky goes black at lunchtime. Getting high is easy now. Staying up is about going sideways.' },
-  { n: 'Mission control', age: 21, x: 'Same bricks, bigger table. The first letter from a real rocket company is pinned above the desk.' },
-  { n: 'The moon', age: 29, x: 'Every rocket so far was practice for this one. Pip has packed a flag.' }];
-const START_PARTS = ['pod_s', 'nose_f', 'nose_s', 'nose_r', 'nose_c', 'chute_s', 'tube_s', 'tube_l', 'tank_s1', 'tank_s2', 'dec_s', 'motor_s', 'motor_l', 'fin_s', 'fin_w', 'fin_m', 'leg_s', 'jar'];
-const OLD_UNLOCKS = { lift: ['chute_s'], soft: ['fin_m', 'jar'], trees: ['motor_m', 'dec_s'], stage: ['nose_o', 'boost_s'], cloud: ['tank_s1', 'eng_s1', 'brace'], liquid: ['ring_s', 'pod_g', 'fin_c'], mach: ['tank_s2', 'eng_s2', 'fin_l'], range: ['leg_s', 'chute_r'] }; // so older saves keep what they earned
+  mark(100, 'Taller than Big Ben', ['nose_o']), mark(250, 'Higher than the Canary Wharf tower', ['chute_r', 'brace']), mark(500, 'Above the tip of the Empire State Building', ['motor_l']), mark(750, 'Two Eiffel Towers and a bit', ['fin_l']),
+  mark(1000, 'One kilometre', ['motor_m']), mark(1500, 'Higher than Ben Nevis', ['pod_g', 'ring_s', 'fin_c']), mark(2000, 'Among the low clouds', ['eng_s1']), mark(3000, 'Looking down on the clouds', ['boost_s']),
+  mark(5000, 'Higher than Mont Blanc', ['eng_s2', 'nose_k']), mark(7500, 'The air is thinning fast', ['tank_s3']), mark(10000, 'Where airliners cruise', ['eng_sv']), mark(SPACE, 'Space. The sky goes black here', ['shield_s', 'nose_p', 'chute_m']),
+  mark(25000, 'The horizon starts to curve', ['adapt', 'adapt_r', 'tank_m1', 'eng_m1', 'dec_m']), mark(50000, 'A whole coastline in view', ['tank_m2', 'ring_m', 'fin_x', 'boost_l']), mark(100000, 'Further up than this world is deep', ['pod_m', 'shield_m']),
+  { k: 'orbit', n: 'Orbit', d: 'Go sideways fast enough to never come down', u: ['eng_mv', 'sat'], t: f => f.orbit }, mark(250000, 'Halfway to nowhere', ['eng_m9', 'leg_m']),
+  { k: 'soi', n: 'Pebble', d: 'Reach the moon', u: [], paint: ['silver'], t: f => f.moonSoi }, { k: 'moon', n: 'Touchdown', d: 'Set down on Pebble', u: [], paint: ['gold'], t: f => f.landed && f.lb === MOON }];
+const START_PARTS = ['pod_s', 'nose_f', 'nose_s', 'nose_r', 'nose_c', 'chute_s', 'tube_s', 'tube_l', 'tank_s1', 'tank_s2', 'dec_s', 'motor_s', 'fin_s', 'fin_w', 'fin_m', 'leg_s'];
+const OLD_UNLOCKS = { lift: ['motor_m'], soft: ['nose_o', 'brace'], trees: ['boost_s', 'chute_r', 'motor_m'], stage: ['nose_o', 'boost_s', 'eng_s1'], cloud: ['eng_s1', 'brace', 'pod_g', 'fin_l'], liquid: ['ring_s', 'pod_g', 'fin_c'], mach: ['eng_s2', 'fin_l', 'nose_k'], range: ['chute_r', 'tank_s3', 'eng_sv'], space: ['shield_s', 'eng_sv', 'tank_s3', 'chute_m', 'nose_p'], return: ['chute_m', 'adapt', 'adapt_r', 'tank_m1', 'eng_m1', 'dec_m'], orbit: ['pod_m', 'shield_m', 'sat', 'ring_m', 'tank_m2'], deorbit: ['boost_l', 'fin_x', 'eng_mv'], sat: ['eng_m9', 'leg_m'] }; // older saves keep what they earned
 const PAINT = { red: 0xd5201c, yellow: 0xffc91a, blue: 0x0b62b8, white: 0xf2f3f0, black: 0x1f2326, green: 0x1f9a43, orange: 0xf77f1b, teal: 0x10a0a6, pink: 0xf46fa4, purple: 0x6a3fa0, grey: 0x98a0a6, tan: 0xe0c68c, silver: 0xc3ccd6, gold: 0xe0a82e, glow: 0x9dff5a };
 const BASE_PAINT = ['red', 'yellow', 'blue', 'white', 'black', 'green', 'orange', 'teal', 'pink', 'purple', 'grey', 'tan'];

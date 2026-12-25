@@ -114,7 +114,6 @@ function model(id, hr = .5, mt = [], cap = 0) {
     case 'leg_m': { const x = hr + .7; for (let i = 0; i < 2; i++) add('c,2,.6', x, -.3 - i * .6, 0, 'A'); add('c,1.1,1.3,n,s', x, -1.8, 0, 'M1'); add('c,2,.2', x, -2.5, 0, 'K'); add('c,2,.2', x, -2.7, 0, 'M3'); break; }
     case 'chute_r': add('b,2,2,.2', hr + .1, 0, 0, 'K', SIDE); add('b,2,2,.6', hr + .5, 0, 0, 'A', SIDE); add('c,2,.2,n', hr + .9, 0, 0, 'W', SIDE); break;
     case 'brace': add('b,6,2,.2', hr + .1, 0, 0, 'M3', SIDE); break;
-    case 'jar': add('j,1,2,.2', hr + .1, 0, 0, 'K', SIDE); add('c,1,.6,s', hr + .5, 0, 0, 'tg', SIDE, 1); add('c,.5,.3,n,s', hr + .45, 0, 0, 'glow', SIDE, 2); add('c,1,.2', hr + .9, 0, 0, 'M1', SIDE); break;
   }
   if (cap) for (let i = 0; i < 4; i++) add(`p,${d.rt},${+cap.toFixed(2)}`, 0, h / 2 + cap / 2, 0, 'W', [0, Math.PI / 4 + i * Math.PI / 2, 0]);
   return P;
@@ -148,7 +147,7 @@ function noiseTex() { // tileable noise: soft cloud, fine grain, cracks, blotche
 }
 function wear(mat, bump = .05, rough = .22) {
   mat.onBeforeCompile = s => { s.uniforms.nzT = { value: noiseTex() }; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOp;varying vec3 vOn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvOp=position;vOn=normal;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vOp;varying vec3 vOn;uniform sampler2D nzT;vec4 wTex(float k){vec3 a=abs(vOn);vec2 q=a.y>.6?vOp.xz:a.x>a.z?vOp.zy:vOp.xy;return texture2D(nzT,q*k);}').replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nvec4 w1=wTex(.53),w2=wTex(2.7);roughnessFactor=clamp(roughnessFactor+(w1.r-.5)*${rough.toFixed(2)}+smoothstep(.93,1.,w2.b)*.22,.05,1.);diffuseColor.rgb*=.97+.05*w1.a;`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nnormal=normalize(normal+vec3(dFdx(w1.r),dFdy(w1.r),0.)*${(bump * 12).toFixed(2)}+vec3(w2.g-.5,w1.g-.5,0.)*${(bump * .35).toFixed(3)});`); }; return mat;
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vOp;varying vec3 vOn;uniform sampler2D nzT;vec4 wTex(float k){vec3 a=abs(vOn);vec2 q=a.y>.6?vOp.xz:a.x>a.z?vOp.zy:vOp.xy;return texture2D(nzT,q*k);}').replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nvec4 w1=wTex(.53),w2=wTex(2.7);roughnessFactor=clamp(roughnessFactor+(w1.r-.5)*${rough.toFixed(2)}+smoothstep(.93,1.,w2.b)*.22,.05,1.);diffuseColor.rgb*=.97+.05*w1.a;`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nfloat wd=1.-smoothstep(.002,.012,fwidth(vOp.x)+fwidth(vOp.y)+fwidth(vOp.z));normal=normalize(normal+vec3(w1.r-.5,w1.a-.5,0.)*${(bump * .9).toFixed(3)}*wd);`).replace('#include <opaque_fragment>', 'outgoingLight=min(outgoingLight,vec3(5.));\n#include <opaque_fragment>'); }; return mat;
 }
 function makeMaterials() {
   MAT.brick = wear(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .3, envMapIntensity: .9, specularIntensity: .9 }));
